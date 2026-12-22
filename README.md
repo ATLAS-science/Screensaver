@@ -20,6 +20,9 @@ big screen in a coffee break. Nothing has to be installed.
 | You two should meet | Two active authors with one topic and common co-authors, but no joint work |
 | Hall of fame | The five people with the most works (only for one conference) |
 
+A random start is always a person with co-authors, if the conference has any. If you choose an author without co-authors,
+the walk goes to other people of the same conference, first of all of the same topic, along a dashed line.
+
 Choose one conference or workshop, and the journey never leaves it. A workshop held inside a conference has its own
 committee, so it is chosen separately.
 
