@@ -80,25 +80,26 @@ const radius = v => 5 + 2.4 * Math.sqrt(cN[v]);
 /* ---- drawing: stars by WebGL, lines and names on a second canvas ---- */
 const glc = $("#gl"), ovc = $("#ov"), gl = glc.getContext("webgl", { alpha: false, antialias: false }), ox = ovc.getContext("2d");
 const VS = `attribute vec2 p; attribute float n; attribute vec3 c; attribute float a1; attribute float a2;
-uniform vec2 cam, res; uniform float sc, dpr, T, dim; uniform int mode; uniform vec3 ramp[9]; varying vec3 col;
+uniform vec2 cam, res; uniform float sc, dpr, T, dim, quiet; uniform int mode; uniform vec3 ramp[9]; varying vec3 col; varying float solid;
 void main() {
   gl_Position = vec4((p - cam) * sc * 2. / res * vec2(1., -1.), 0., 1.);
   float r = (5. + 2.4 * sqrt(n)) * sc, m = .8 * dpr, b = dim, big = 1.; vec3 q = c;
+  if (mode == 0) { q = mix(q, vec3(dot(q, vec3(.3, .59, .11))), .45 * quiet); b *= 1. - .7 * quiet; } solid = mode == 0 ? 1. - .4 * quiet : 1.;
   if (mode == 1) { if (a1 < 0. || a1 > T) b = .07; else { float f = exp(-3. * (T - a1)); int s = int(min(a1, 8.) + .5);
       for (int i = 0; i < 9; i++) if (i == s) q = ramp[i]; b = 1. + 1.4 * f; big = 1. + 1.2 * f; if (a1 < 1.5) big *= 1.6; } }
   if (mode == 2) { if (a1 > T) b = 0.; else { float f = exp(-1.7 * max(T - a2, 0.)); b = .6 + 1.3 * f; big = 1. + .8 * f; } }
   float a = mix(1.25, 1., smoothstep(.3, 3., r / dpr)); r = max(r, m) * big;
   gl_PointSize = b == 0. ? 0. : min(r * 6., 250.); if (b == 0.) gl_Position = vec4(3.); col = q * a * b;
-}`, FS = `precision mediump float; varying vec3 col;
+}`, FS = `precision mediump float; varying vec3 col; varying float solid;
 void main() { float d = length(gl_PointCoord - .5) * 2.; if (d > 1.) discard; float h = 1. - d;
-  float k = smoothstep(.37, .29, d); gl_FragColor = vec4(col * (k * (.95 - d * .9) + h * h * h * .16), k * .92); }`,
+  float k = smoothstep(.37, .29, d); gl_FragColor = vec4(col * (k * (.95 - d * .9) + h * h * h * .16), k * .92 * solid); }`,
  VQ = `attribute vec2 q; uniform vec2 cam, res, o; uniform float sc, r; varying vec2 u; void main() { u = q; gl_Position = vec4((o + q * r - cam) * sc * 2. / res * vec2(1., -1.), 0., 1.); }`,
  FQ = `precision mediump float; varying vec2 u; uniform vec3 c; uniform float b; void main() { float d = length(u); float h = max(0., 1. - d); gl_FragColor = vec4(c * h * h * b, 1.); }`;
 function prog(vs, fs) { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h);
     if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); } gl.linkProgram(p);
   return { p, a: n => gl.getAttribLocation(p, n), u: n => gl.getUniformLocation(p, n) }; }
-const PS = prog(VS, FS), PQ = prog(VQ, FQ), buf = {}; for (const b of ["p", "n", "c", "a1", "a2", "q"]) buf[b] = gl.createBuffer();
-const U = {}; for (const n of ["cam", "res", "sc", "dpr", "T", "dim", "mode", "ramp"]) U[n] = PS.u(n);
+const PS = prog(VS, FS), PQ = prog(VQ, FQ), buf = {}; for (const b of ["p", "n", "c", "a1", "a2", "q", "gp", "gn", "gc"]) buf[b] = gl.createBuffer();
+const U = {}; for (const n of ["cam", "res", "sc", "dpr", "T", "dim", "quiet", "mode", "ramp"]) U[n] = PS.u(n);
 const UQ = {}; for (const n of ["cam", "res", "o", "sc", "r", "c", "b"]) UQ[n] = PQ.u(n);
 const put = (b, arr, how) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf[b]); gl.bufferData(gl.ARRAY_BUFFER, arr, how || gl.STATIC_DRAW); };
 put("q", new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
@@ -116,8 +117,8 @@ function resize() { W = innerWidth; H = innerHeight; dpr = Math.min(devicePixelR
 addEventListener("resize", resize);
 
 const cam = { x: 0, y: 0, w: 60000 };                    // centre and visible width, in units of the map
-let V, used = new Set(), mode = 0, T = 0, dim = 1, clock = 0;
-const clean = () => { V = { edges: [], marks: [], card: null, names: 1, comet: null, fan: null }; used = new Set(); mode = 0; dim = 1; };
+let V, used = new Set(), mode = 0, T = 0, dim = 1, clock = 0, quiet = 0;   // quiet 0..1: how far the other stars step back, see V.quiet
+const clean = () => { V = { edges: [], marks: [], card: null, names: 1, comet: null, fan: null, quiet: 0 }; used = new Set(); mode = 0; dim = 1; };
 const px = (x, y) => [(x - view.x) * view.s + W / 2, (y - view.y) * view.s + H / 2];
 const view = { x: 0, y: 0, s: 1 };
 function edgePt(e, u) { const mx = (e.a[0] + e.b[0]) / 2 - (e.b[1] - e.a[1]) * e.k, my = (e.a[1] + e.b[1]) / 2 + (e.b[0] - e.a[0]) * e.k, q = 1 - u;
@@ -134,11 +135,15 @@ function render() {
   gl.enableVertexAttribArray(qa); gl.vertexAttribPointer(qa, 2, gl.FLOAT, false, 0, 0);
   gl.uniform2f(UQ.cam, view.x, view.y); gl.uniform2f(UQ.res, glc.width, glc.height); gl.uniform1f(UQ.sc, s * dpr);
   for (const g of GAL.values()) { if ((SC >= 0 && g.c !== SC) || (mode === 2 && !(born.get(g.c) <= T))) continue;
-    gl.uniform2f(UQ.o, g.x, g.y); gl.uniform1f(UQ.r, g.r * 1.25); gl.uniform3fv(UQ.c, rgb(galCol(g.c))); gl.uniform1f(UQ.b, .27 * dim * (mode === 1 ? .35 : 1)); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+    gl.uniform2f(UQ.o, g.x, g.y); gl.uniform1f(UQ.r, g.r * 1.25); gl.uniform3fv(UQ.c, rgb(galCol(g.c))); gl.uniform1f(UQ.b, .27 * dim * (mode === 1 ? .35 : 1 - .45 * quiet)); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
   gl.useProgram(PS.p); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  for (const [n, k] of [["p", 2], ["n", 1], ["c", 3], ["a1", 1], ["a2", 1]]) { const a = PS.a(n); gl.bindBuffer(gl.ARRAY_BUFFER, buf[n]); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, k, gl.FLOAT, false, 0, 0); }
-  gl.uniform2f(U.cam, view.x, view.y); gl.uniform2f(U.res, glc.width, glc.height); gl.uniform1f(U.sc, s * dpr); gl.uniform1f(U.dpr, dpr); gl.uniform1f(U.T, T); gl.uniform1f(U.dim, dim); gl.uniform1i(U.mode, mode); gl.uniform3fv(U.ramp, rampFlat);
+  const feed = m => { for (const [n, k] of [["p", 2], ["n", 1], ["c", 3], ["a1", 1], ["a2", 1]]) { const a = PS.a(n); if (m && n[0] === "a") { gl.disableVertexAttribArray(a); continue; } gl.bindBuffer(gl.ARRAY_BUFFER, buf[(m || "") + n]); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, k, gl.FLOAT, false, 0, 0); } }; feed();
+  gl.uniform2f(U.cam, view.x, view.y); gl.uniform2f(U.res, glc.width, glc.height); gl.uniform1f(U.sc, s * dpr); gl.uniform1f(U.dpr, dpr); gl.uniform1f(U.T, T); gl.uniform1f(U.dim, dim); gl.uniform1f(U.quiet, quiet); gl.uniform1i(U.mode, mode); gl.uniform3fv(U.ramp, rampFlat);
   gl.drawArrays(gl.POINTS, 0, shown.length);
+  /* the people of the scene once more, over the quiet ones: co-authors a little brighter, the star we fly to brightest and larger */
+  if (mode === 0 && quiet > .01) { const g = []; if (V.fan) for (const q of V.fan.to) g.push([q.v, .62 * V.fan.k, 1]); for (const m of V.marks) if (m.v !== undefined) g.push([m.v, m.main ? 1.25 : .85, m.main ? 1.5 : 1]);
+    if (g.length) { const p = [], n = [], c = []; for (const [v, k, big] of g) { p.push(D.cx[v], D.cy[v]); n.push(((radius(v) * big - 5) / 2.4) ** 2); c.push(...rgb(colV(v)).map(x => x * k * quiet)); }
+      put("gp", new Float32Array(p), gl.DYNAMIC_DRAW); put("gn", new Float32Array(n), gl.DYNAMIC_DRAW); put("gc", new Float32Array(c), gl.DYNAMIC_DRAW); feed("g"); gl.uniform1f(U.quiet, 0); gl.uniform1f(U.dim, 1); gl.drawArrays(gl.POINTS, 0, g.length); } }
   ox.setTransform(dpr, 0, 0, dpr, 0, 0); ox.clearRect(0, 0, W, H); ox.lineCap = "round";
   drawOverlay(s);
 }
@@ -175,7 +180,7 @@ function placeCard(boxes) { if (!V.card) return; const [x, y] = px(...V.card.at)
 /* ---- time: every scene waits on this clock, so pause, speed and "next" work everywhere ---- */
 const SKIP = { skip: 1 }; let jobs = [], paused = false, running = false;
 const pace = { fly: 1, stay: 1 };                        // two speeds: of the flights and of the stops at the stars
-function frame(dt, blind) { if (!paused) { clock += dt; const now = jobs; jobs = [];
+function frame(dt, blind) { if (!paused) { clock += dt; quiet += (V.quiet - quiet) * Math.min(1, dt * 1.6); const now = jobs; jobs = [];
     for (const j of now) { j.t += dt; const u = Math.min(1, j.t / j.d); if (j.f) j.f(u); if (u < 1) jobs.push(j); else j.ok(); } }
   if (!blind) render(); }
 const run = (d, f) => new Promise((ok, no) => jobs.push({ t: 0, d, f, ok, no }));
@@ -227,7 +232,7 @@ function showCard(i, v, over) { const s = stats(i), tot = s.tp.reduce((a, q) => 
   cardW = $("#card").offsetWidth; cardH = $("#card").offsetHeight; V.card = { at: at(v), r: radius(v) }; Sound.star(tune(i, v, true)); }
 const hideCard = () => off("#card");
 async function fan(i, v, seen) { const to = [...coauthors(i)].map(([j, l]) => [j, l.length, spotIn(j, D.cc[v])]).filter(q => q[2] !== undefined).sort((a, b) => b[1] - a[1]).slice(0, 60)
-    .map(([j, , w], n) => ({ at: at(w), r: radius(w), name: n < 14 && !(seen && seen.has(j)) ? NAMES[j] : "" }));
+    .map(([j, , w], n) => ({ v: w, at: at(w), r: radius(w), name: n < 14 && !(seen && seen.has(j)) ? NAMES[j] : "" }));
   V.fan = { at: at(v), to, k: 0 }; await stay(1.1, u => { V.fan.k = ease(u); }); }
 
 /* ---- one handshake: draw the line from star to star and fly along it ---- */
@@ -239,8 +244,8 @@ function jointPaper(a, b, here) { let ks = coauthors(a).get(b); const fresh = ks
 async function hop(from, a, b) {
   const k = jointPaper(a, b, D.cc[from]), c = D.pc[k], v0 = spotIn(a, c), v1 = spotIn(b, c); hideCard(); V.fan = null; Sound.leave();
   if (v0 !== from) { on("#cap", `<div class="s">${esc(NAMES[a])} also takes part in ${esc(D.conf[c].s)}: we fly there</div>`);
-    const e = { a: at(from), b: at(v0), k: .1, u: 0, same: true }; V.edges.push(e); await leap(e, near(v0)); mark(v0, a); Sound.touch(tune(a, v0)); await wait(.8); }
-  paperCap(k); const e = { a: at(v0), b: at(v1), k: .1, u: 0 }; V.edges.push(e); await leap(e, near(v1)); mark(v1, b); return v1;
+    const e = { a: at(from), b: at(v0), k: .1, u: 0, same: true }; V.edges.push(e); mark(v0, a); await leap(e, near(v0)); Sound.touch(tune(a, v0)); await wait(.8); }
+  paperCap(k); const e = { a: at(v0), b: at(v1), k: .1, u: 0 }; V.edges.push(e); mark(v1, b); await leap(e, near(v1)); return v1;
 }
 /* What a star sounds like: the conference gives the key, the main topic the kind of chord, the person the step in the key,
    and the works, year after year, the melody. The same person always sounds the same. */
@@ -248,7 +253,7 @@ function tune(i, v, song) { const ks = worksOf(i).sort((x, y) => D.py[x] - D.py[
   return { key: D.cc[v], topic: Math.max(0, cTop[v]), step: i % 6, notes: song ? few.map(y => { const q = ks.filter(k => D.py[k] === y); return { y, n: q.length, tone: Math.max(0, D.pp[q[0]]) + (q[0] % 3) }; }) : [] }; }
 function mark(v, i) { V.marks.forEach(m => { m.main = false; if (m.i === i && m.v !== v) m.name = ""; }); const old = V.marks.find(m => m.v === v); if (old) { old.main = true; old.name = NAMES[i]; } else V.marks.push({ at: at(v), r: radius(v), name: NAMES[i], main: true, i, v }); }
 const relation = n => n === 1 ? "Co-author" : n === 2 ? "Co-author of a co-author" : n === 0 ? "" : `${steps(n)} from the start`;
-async function route() { V.marks.forEach(m => { m.main = false; }); hideCard(); V.fan = null; dim = .55; await fly(...box(V.marks.map(m => m.at), { bottom: .2 })); }
+async function route() { V.marks.forEach(m => { m.main = false; }); hideCard(); V.fan = null; dim = .8; await fly(...box(V.marks.map(m => m.at), { bottom: .2 })); }
 
 /* ---- the scenes ---- */
 let S = 0, DEST = -1, born = new Map(), lastYear = 2026;
@@ -257,7 +262,7 @@ const S_ = { };
 S_.walk = async () => {
   head("A walk over the co-authors", "Every line is a joint work. The path behind us stays golden.");
   const dist = bfs(S).d, seen = new Set([S]), stack = [S]; let v = mainSpot(S), n = 0;
-  await fly(...at(v), near(v)); mark(v, S);
+  V.quiet = 1; mark(v, S); await fly(...at(v), near(v));
   for (let i = S; ;) { showCard(i, v, n ? relation(dist[i]) : "We start here"); await fan(i, v, seen); await wait(5);
     if (n++ >= 6) break;
     const ways = q => { const a = [...coauthors(q)].filter(([j]) => !seen.has(j)), f = a.filter(([, l]) => l.some(k => !used.has(k) && !dull(k))); return f.length ? f : a; };
@@ -275,7 +280,7 @@ S_.path = async () => {
   if (to < 0 || to === S || b.d[to] < 1) { const far = b.order.filter(i => b.d[i] >= (SC < 0 ? 3 : 2)).map(i => [i, worksOf(i).length]).sort((x, y) => y[1] - x[1]); if (!far.length) return; to = pick(far.slice(0, SC < 0 ? 250 : 40))[0]; }
   const p = shortest(b, to), a0 = NAMES[S], a1 = NAMES[to];
   head(`${a0} → ${a1}`, "How many handshakes are between them?");
-  let v = mainSpot(S); const w = mainSpot(to); mark(v, S); mark(w, to); V.marks.forEach(m => { m.main = true; }); await fly(...box([at(v), at(w)], { bottom: .25, min: 5000 }));
+  V.quiet = 1; let v = mainSpot(S); const w = mainSpot(to); mark(v, S); mark(w, to); V.marks.forEach(m => { m.main = true; }); await fly(...box([at(v), at(w)], { bottom: .25, min: 5000 }));
   on("#cap", `<div class="t">The shortest way through joint works${some() ? " in these conferences" : ""}</div><div class="s">The goal: ${esc(a1)}, ${works(worksOf(to).length)}</div>`); await wait(4.5);
   await fly(...at(v), near(v)); mark(v, S); showCard(S, v, "We start here"); await fan(S, v); await wait(4);
   for (let n = 1; n < p.length; n++) { v = await hop(v, p[n - 1], p[n]); showCard(p[n], v, n === p.length - 1 ? `The goal! ${steps(n)}` : relation(n)); await fan(p[n], v); await wait(5); }
@@ -339,16 +344,16 @@ function findPair() { const people = SC < 0 && CHOSEN ? [S] : []; const fresh = 
 S_.meet = async () => {
   const q = findPair(); if (!q) return; const { a, b, via, t } = q, va = mainSpot(a), vb = spotIn(b, D.cc[va]) ?? mainSpot(b), mid = via.slice(0, 4).map(c => [c, spotIn(c, D.cc[va]) ?? mainSpot(c)]);
   head("You two should meet", "One topic, common co-authors, but no joint work " + (some() ? "yet" : "in the atlas"));
-  mark(va, a); mark(vb, b); V.marks.forEach(m => { m.main = true; }); const pts = [at(va), at(vb), ...mid.map(m => at(m[1]))]; await fly(...box(pts, { right: .27, min: 2600, bottom: .12 }));
-  for (const [c, v] of mid) { V.marks.push({ at: at(v), r: radius(v), col: "#e9eef6", name: NAMES[c] }); const e = [{ a: at(va), b: at(v), k: .08, u: 0 }, { a: at(vb), b: at(v), k: -.08, u: 0 }]; V.edges.push(...e); Sound.bells(1); await move(1.1, u => e.forEach(x => { x.u = ease(u); })); }
+  V.quiet = 1; mark(va, a); mark(vb, b); V.marks.forEach(m => { m.main = true; }); const pts = [at(va), at(vb), ...mid.map(m => at(m[1]))]; await fly(...box(pts, { right: .27, min: 2600, bottom: .12 }));
+  for (const [c, v] of mid) { V.marks.push({ v, at: at(v), r: radius(v), col: "#e9eef6", name: NAMES[c] }); const e = [{ a: at(va), b: at(v), k: .08, u: 0 }, { a: at(vb), b: at(v), k: -.08, u: 0 }]; V.edges.push(...e); Sound.bells(1); await move(1.1, u => e.forEach(x => { x.u = ease(u); })); }
   const one = i => { const s = stats(i); return `<div class="r" style="display:block"><b style="color:${GOLD}">${esc(NAMES[i])}</b><br>${works(s.n)}, ${years(s.y0, s.y1)}</div>`; };
   on("#side", `<h3>Possible co-authors</h3>${one(a)}${one(b)}<div class="p">Topic: <span style="color:${COL[t]}">${esc(topicName(t))}</span></div><div class="p">Common co-authors: ${via.length}<br>${esc(via.slice(0, 4).map(c => NAMES[c]).join(", "))}</div>`); Sound.star(tune(a, va, true)); await wait(5.5); Sound.star(tune(b, vb, true)); await wait(6);
 };
 /* 7. the hall of fame of one conference */
 S_.fame = async () => {
   if (SC < 0) return; const n = new Map(); for (const v of shown) n.set(D.ci[v], cN[v]); const top = [...n].sort((a, b) => b[1] - a[1]).slice(0, 5).reverse();
-  head("Hall of fame", `Most works at ${D.conf[SC].s}`); let prev = null;
-  for (const [j, [i]] of top.entries()) { const v = spotIn(i, SC); hideCard(); V.fan = null; if (prev !== null) { const e = { a: at(prev), b: at(v), k: .1, u: 0, same: true }; V.edges.push(e); await leap(e, near(v)); } else await fly(...at(v), near(v)); mark(v, i); showCard(i, v, `No. ${5 - j}`); await fan(i, v); await wait(5); prev = v; }
+  head("Hall of fame", `Most works at ${D.conf[SC].s}`); V.quiet = 1; let prev = null;
+  for (const [j, [i]] of top.entries()) { const v = spotIn(i, SC); hideCard(); V.fan = null; mark(v, i); if (prev !== null) { const e = { a: at(prev), b: at(v), k: .1, u: 0, same: true }; V.edges.push(e); await leap(e, near(v)); } else await fly(...at(v), near(v)); showCard(i, v, `No. ${5 - j}`); await fan(i, v); await wait(5); prev = v; }
   await route(); Sound.star(tune(top[4 < top.length ? 4 : top.length - 1][0], spotIn(top[top.length - 1][0], SC))); on("#cap", `<div class="s">${esc([...top].reverse().map(([i, q], j) => `${j + 1}. ${NAMES[i]} (${q})`).join("  ·  "))}</div>`); await wait(7);
 };
 const SCENES = [["walk", "A walk over the co-authors"], ["path", "The way to a goal"], ["wave", "The wave of handshakes"], ["time", "The time machine"],
