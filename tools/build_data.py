@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Build the data of the ATLAS science screensaver from the published joint atlas.
+
+Usage: python3 build_data.py <Atlas_Science folder> <output data.js>        the full version: everything in one file
+       python3 build_data.py --cloud <Atlas_Science folder> <output folder>  the cloud version: a small index.json,
+           c/<conference>.json with the people and works of one conference, f/<letters>.json to find a person by name
+Run it again after the joint atlas has changed.
+"""
+import collections, gzip, hashlib, itertools, json, os, re, sys, unicodedata
+
+import segno  # pip install segno (draws the QR codes)
+
+KINDS = ["paper", "poster", "talk", "invited", "keynote", "panel", "session"]
+
+
+def load(path, a, b):
+    s = open(path, encoding="utf-8").read()
+    return json.loads(s[s.index(a):s.rindex(b) + 1])
+
+
+def qr(url):
+    """The QR code of an address as rows of 0 and 1."""
+    return "/".join("".join("1" if m else "0" for m in row) for row in segno.make(url, error="m").matrix) if url else ""
+
+
+def read(root):
+    """The joint atlas as one table; the second result is the id of every person."""
+    docs = os.path.join(root, "docs")
+    A = load(os.path.join(docs, "atlas.js"), "{", "}")
+    names = load(os.path.join(docs, "parts", "names.js"), "[", "]")
+    np_, nk = A["split"]["np"], A["split"]["nk"]
+    papers, home, copies = [None] * nk, {}, {}
+    for part in A["split"]["parts"].values():
+        d = load(os.path.join(docs, part["js"].split("?")[0]), "{", "}")
+        for k, p in d["papers"]:
+            papers[k] = p
+        for i, p in d["people"]:
+            home[i] = (p["h"], p["x"], p["y"])
+            copies.setdefault(i, {}).update({c: (x, y) for c, x, y in p.get("cp", [])})
+    assert len(home) == np_ == len(names), (len(home), np_, len(names))
+    assert all(papers), "a paper is missing"
+    ci, cc, cx, cy = [], [], [], []
+    for i in range(np_):
+        h, x, y = home[i]
+        spots = {h: (x, y), **copies[i]}
+        for c in sorted(spots):
+            ci.append(i); cc.append(c)
+            cx.append(round(spots[c][0])); cy.append(round(spots[c][1]))
+    data = {
+        "names": "\n".join(n[1] for n in names),
+        "alias": {i: n[2] for i, n in enumerate(names) if n[2]},
+        "ci": ci, "cc": cc, "cx": cx, "cy": cy,
+        "pc": [p["c"] for p in papers], "py": [p["y"] for p in papers],
+        "pk": [KINDS.index(p["k"]) for p in papers],
+        "pp": [p.get("tp", -1) for p in papers],
+        "pt": "\n".join(" ".join(p["t"].split()) for p in papers),
+        "pa": ";".join(",".join(str(a) for a in p["a"]) for p in papers),
+        "conf": [{"s": c["short"], "n": c["name"], "tp": c["tp"][:4], "u": c["site"], "qr": qr(c["site"])} for c in A["conferences"]],
+        "ed": [[w["c"], w["year"], w["place"]] for w in A["workshops"]],
+        "topics": [t["name"] for t in A["topics"]],
+        "gal": [[g["c"], round(g["x"]), round(g["y"]), round(g["r"]), g["n"], g.get("in", -1)] for g in A["galaxies"]],
+        "site": A["meta"]["site"], "qr": qr(A["meta"]["site"]),
+        "links": A["galaxy_links"],
+    }
+    return data, [n[0] for n in names], [c["id"] for c in A["conferences"]]
+
+
+def full(root, out):
+    data, ids, _ = read(root)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("window.SS_DATA=" + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    print(f"{out}: {os.path.getsize(out) / 1e6:.1f} MB, people {len(ids)}, circles {len(data['ci'])}, works {len(data['pc'])}")
+
+
+def fold(s):
+    return "".join(ch for ch in unicodedata.normalize("NFD", s) if not "\u0300" <= ch <= "\u036f").lower()
+
+
+def slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", fold(s)).strip("-")
+
+
+def cloud(root, out):
+    D, ids, cid = read(root)
+    names, titles = D["names"].split("\n"), D["pt"].split("\n")
+    team = [[int(x) for x in q.split(",")] if q else [] for q in D["pa"].split(";")]
+    short = [i.removeprefix("person:") for i in ids]
+    assert len(set(short)) == len(short), "two people with one id"
+    own = [0 if s == slug(n) else s for s, n in zip(short, names)]       # the id is written only when the name does not give it
+    of_conf, people, spot = collections.defaultdict(list), collections.defaultdict(list), {}
+    for k, c in enumerate(D["pc"]):
+        of_conf[c].append(k)
+    confs = collections.defaultdict(list)
+    for i, c, x, y in zip(D["ci"], D["cc"], D["cx"], D["cy"]):
+        people[c].append(i); confs[i].append(c); spot[i, c] = (x, y)
+    count, joint = collections.Counter(), collections.defaultdict(set)   # works of a person in a conference; where two people have joint works
+    for k, a in enumerate(team):
+        if D["pk"][k] <= 1:
+            for i in set(a):
+                count[i, D["pc"][k]] += 1
+            for pair in itertools.combinations(sorted(set(a)), 2):
+                joint[pair].add(D["pc"][k])
+    # people of one conference who worked together, but only elsewhere: "You two should meet" must not offer them
+    apart = collections.defaultdict(list)
+    for (a, b), where in joint.items():
+        for c in set(confs[a]) & set(confs[b]) - where:
+            if count[a, c] >= 3 and count[b, c] >= 3:
+                apart[c].append((a, b))
+
+    def save(path, obj):
+        b = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+        path = os.path.join(out, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b)
+        return hashlib.sha1(b).hexdigest()[:8], round(len(gzip.compress(b, 6)) / 1024, 1)
+
+    index = {"topics": D["topics"], "gal": D["gal"], "links": D["links"], "site": D["site"], "qr": D["qr"], "conf": [], "find": {}}
+    for c, conf in enumerate(D["conf"]):
+        ps, ks = sorted(people[c]), of_conf[c]
+        at = {i: j for j, i in enumerate(ps)}
+        v, kb = save(f"c/{cid[c]}.json", {
+            "n": "\n".join(names[i] for i in ps), "id": {j: own[i] for j, i in enumerate(ps) if own[i]},
+            "x": [spot[i, c][0] for i in ps], "y": [spot[i, c][1] for i in ps],
+            "m": {j: [[cid[q], count[i, q]] for q in confs[i]] for j, i in enumerate(ps) if len(confs[i]) > 1},
+            "t": "\n".join(titles[k] for k in ks), "py": [D["py"][k] for k in ks], "pk": [D["pk"][k] for k in ks],
+            "pp": [D["pp"][k] for k in ks], "a": [[at[i] for i in team[k]] for k in ks],
+            "w": [at[i] for pair in sorted(apart[c]) for i in pair], "ed": [e[1:] for e in D["ed"] if e[0] == c], "qr": conf["qr"]})
+        index["conf"].append({"id": cid[c], "v": v, "kb": kb, **{q: conf[q] for q in ("s", "n", "tp", "u")}})
+    find, total = collections.defaultdict(list), collections.Counter()
+    for (i, _), n in count.items():
+        total[i] += n
+    for i, n in enumerate(names):
+        al = D["alias"].get(i, [])
+        row = [n, own[i], total[i], [cid[c] for c in confs[i]]] + ([al] if al else [])
+        for w in sorted({w[:2] for w in re.split(r"[\s\-]+", fold(" ".join([n, *al]))) if len(w) > 1}):
+            find[w].append(row)
+    for w, rows in sorted(find.items()):
+        index["find"][w] = save(f"f/{'-'.join(format(ord(ch), 'x') for ch in w)}.json", rows)[0]
+    kb = save("index.json", index)[1]
+    print(f"{out}: index {kb} KB, {len(cid)} conferences {sum(c['kb'] for c in index['conf']) / 1024:.1f} MB compressed, {len(find)} files of names")
+
+
+if __name__ == "__main__":
+    cloud(*sys.argv[2:4]) if sys.argv[1] == "--cloud" else full(*sys.argv[1:3])
