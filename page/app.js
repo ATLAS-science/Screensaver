@@ -260,6 +260,7 @@ let S = 0, DEST = -1, born = new Map(), lastYear = 2026;
 const S_ = { };
 /* 1. a walk over the co-authors */
 S_.walk = async () => {
+  if (alone(S)) return lonely();
   head("A walk over the co-authors", "Every line is a joint work. The path behind us stays golden.");
   const dist = bfs(S).d, seen = new Set([S]), stack = [S]; let v = mainSpot(S), n = 0;
   V.quiet = 1; mark(v, S); await fly(...at(v), near(v));
@@ -274,6 +275,17 @@ S_.walk = async () => {
     v = await hop(v, i, j); i = j; seen.add(j); stack.push(j); }
   await route(); on("#cap", `<div class="t">We met ${seen.size - 1} people</div><div class="s">${esc([...seen].map(i => NAMES[i]).join(" → "))}</div>`); await wait(7);
 };
+/* the start author has no co-authors here: then we fly to others of the conference, first of all of the same topic, along a dashed line, because it is not a joint work */
+const alone = i => !coauthors(i).size;
+async function lonely() {
+  let v = mainSpot(S); const c = D.cc[v], t = cTop[v], seen = new Set([S]);
+  head("An author without co-authors", "No joint works here yet, so we visit other people of this conference"); V.quiet = 1; mark(v, S); await fly(...at(v), near(v)); showCard(S, v, "We start here"); await wait(5);
+  for (let n = 0; n < 5; n++) { let a = shown.filter(w => D.cc[w] === c && !seen.has(D.ci[w]) && cN[w]); const like = t < 0 ? [] : a.filter(w => cTop[w] === t), same = like.length > 0; if (same) a = like; if (!a.length) break;
+    const w = weighted(a, x => Math.sqrt(cN[x])), i = D.ci[w], e = { a: at(v), b: at(w), k: .1, u: 0, same: true }; seen.add(i); hideCard(); V.fan = null; Sound.leave();
+    on("#cap", `<div class="t">${esc(NAMES[i])}</div><div class="s">${same ? "The same topic at" : "Another author of"} ${esc(D.conf[c].s)}${same ? ": " + esc(topicName(t)) : ""}</div>`);
+    V.edges.push(e); mark(w, i); await leap(e, near(w)); showCard(i, w, same ? "Same topic" : ""); await fan(i, w); await wait(5); v = w; }
+  await route(); on("#cap", `<div class="s">${esc([...seen].map(i => NAMES[i]).join(" · "))}</div>`); await wait(6);
+}
 /* 2. the shortest way to a goal */
 S_.path = async () => {
   const b = bfs(S); let to = DEST;
@@ -363,14 +375,17 @@ const SCENES = [["walk", "A walk over the co-authors"], ["path", "The way to a g
 let CHOSEN = false, opt = {}, token = 0;
 function setScope(c) { SC = c; if (NC || shown.length) loadScope(); born = new Map(); lastYear = 0; for (let k = 0; k < NK; k++) { const q = D.pc[k], y = D.py[k]; if (!(born.get(q) <= y)) born.set(q, y); if (inSc(k) && y > lastYear) lastYear = y; } }
 /* a random author from the large connected part, so that there is somewhere to travel */
-function randomStart() { const c = []; for (const v of shown) if (cN[v] >= 3) c.push(D.ci[v]); if (!c.length) return D.ci[pick(shown)]; let best = c[0], most = 0;
+function randomStart() { const all = [...new Set(shown.map(v => D.ci[v]))], busy = new Set(shown.filter(v => cN[v] >= 3).map(v => D.ci[v]));
+  let c = [...busy].filter(i => !alone(i)); if (!c.length) c = all.filter(i => !alone(i)); if (!c.length) return pick(all); let best = c[0], most = 0;      // nobody without co-authors, if there is anybody else
   for (let n = 0; n < 12; n++) { const i = pick(c), k = bfs(i).order.length; if (k > most) { most = k; best = i; } if (most > shown.length * .15) break; } return best; }
 const fits = (s, c) => !s[2] || (s[2] === "all") === (c < 0);
 async function show() { const me = ++token; running = true; paused = false; const list = SCENES.filter(s => opt.scenes.includes(s[0]) && fits(s, SC)).map(s => s[0]);
   const start = async f => { clean(); off("#card", "#cap", "#side", "#head"); try { await f(); } catch (e) { if (e !== SKIP) throw e; } };
   let next = null;
   for (let n = 0; me === token; n = (n + 1) % list.length) { if (!n && some() && !CHOSEN) { if (next) { const d = await next; if (me !== token) return; if (d) { setData(d); setScope(SC); [cam.x, cam.y, cam.w] = allBox(); } } next = store.load(-1).catch(() => null); }   // after every round another region
-    S = CHOSEN ? opt.who : randomStart(); await start(S_[list[n]]); if (me !== token) return; Sound.leave(); await start(() => fly(...allBox(), null, 1)); } }
+    S = CHOSEN ? opt.who : randomStart();
+    let scene = list[n]; if ((scene === "path" || scene === "wave") && alone(S)) { if (list.includes("walk")) continue; scene = "walk"; }     // these two need co-authors
+    await start(S_[scene]); if (me !== token) return; Sound.leave(); await start(() => fly(...allBox(), null, 1)); } }
 function stop() { token++; running = false; clean(); jobs = []; Sound.stop(); off("#card", "#cap", "#side", "#head", "#hint"); $("#qr").hidden = $("#clock").hidden = true; document.body.style.cursor = ""; $("#panel").hidden = false; [cam.x, cam.y, cam.w] = allBox(); if (document.fullscreenElement) document.exitFullscreen(); }
 function qrSvg(s) { const r = s.split("/"); return `<svg viewBox="0 0 ${r.length} ${r.length}" shape-rendering="crispEdges"><path d="${r.map((q, y) => [...q].map((b, x) => b === "1" ? `M${x} ${y}h1v1h-1z` : "").join("")).join("")}" fill="#000"/></svg>`; }
 function tickClock() { if (!running || !opt.until) return; const [h, m] = opt.until.split(":").map(Number), d = new Date(), e = new Date(); e.setHours(h, m, 0, 0); const s = Math.round((e - d) / 1000), c = $("#clock"), two = n => String(n).padStart(2, "0");
@@ -434,7 +449,7 @@ let ht; function hint() { if (!running) return; document.body.style.cursor = "";
 setInterval(tickClock, 1000);
 
 resize(); if (!store.cloud) setData(await store.load()); setScope(confOf(st.conf)); clean(); [cam.x, cam.y, cam.w] = allBox();
-window.SAVER = { frame, launch, bfs, cam, find: store.find, skip, tune, get D() { return D; }, info: () => ({ S, SC, V, T, jobs: jobs.length, running, scene: ($("#head b") || {}).textContent }) };
+window.SAVER = { frame, randomStart, setScope, coauthors, launch, bfs, cam, find: store.find, skip, tune, get D() { return D; }, info: () => ({ S, SC, V, T, jobs: jobs.length, running, scene: ($("#head b") || {}).textContent }) };
 let count = 0, t0 = performance.now(); const draw = () => { const t = performance.now(); count++; frame(clamp((t - t0) / 1000, 0, .1)); t0 = t; };
 SAVER.frames = () => count; SAVER.beat = () => { if (performance.now() - t0 > 90) draw(); };       // beat(): the Mac program calls it when the page is not drawn by itself
 if (!H_.has("test")) { const loop = () => { draw(); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
