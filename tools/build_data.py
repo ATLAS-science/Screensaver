@@ -11,11 +11,20 @@ import collections, gzip, hashlib, itertools, json, os, re, sys, unicodedata
 import segno  # pip install segno (draws the QR codes)
 
 KINDS = ["paper", "poster", "talk", "invited", "keynote", "panel", "session"]
+WORKS = {"industry": "paper", "journal": "paper", "demo": "poster"}        # the screensaver needs only: a joint work or not
 
 
 def load(path, a, b):
-    s = open(path, encoding="utf-8").read()
+    """The JSON between the first a and the last b of a file; the parts of the atlas may be packed with gzip."""
+    with (gzip.open if path.endswith(".gz") else open)(path, "rt", encoding="utf-8") as f:
+        s = f.read()
     return json.loads(s[s.index(a):s.rindex(b) + 1])
+
+
+def rows(d, what, fields):
+    """The people or papers of a part as (number, record). The atlas writes the field names once (pf, kf) and then only values."""
+    for i, *v in d[what]:
+        yield i, {f: x for f, x in zip(d[fields], v) if x is not None} if fields in d else v[0]
 
 
 def qr(url):
@@ -27,14 +36,14 @@ def read(root):
     """The joint atlas as one table; the second result is the id of every person."""
     docs = os.path.join(root, "docs")
     A = load(os.path.join(docs, "atlas.js"), "{", "}")
-    names = load(os.path.join(docs, "parts", "names.js"), "[", "]")
+    names = load(os.path.join(docs, A["split"]["names"].split("?")[0]), "[", "]")
     np_, nk = A["split"]["np"], A["split"]["nk"]
     papers, home, copies = [None] * nk, {}, {}
     for part in A["split"]["parts"].values():
         d = load(os.path.join(docs, part["js"].split("?")[0]), "{", "}")
-        for k, p in d["papers"]:
+        for k, p in rows(d, "papers", "kf"):
             papers[k] = p
-        for i, p in d["people"]:
+        for i, p in rows(d, "people", "pf"):
             home[i] = (p["h"], p["x"], p["y"])
             copies.setdefault(i, {}).update({c: (x, y) for c, x, y in p.get("cp", [])})
     assert len(home) == np_ == len(names), (len(home), np_, len(names))
@@ -51,7 +60,7 @@ def read(root):
         "alias": {i: n[2] for i, n in enumerate(names) if n[2]},
         "ci": ci, "cc": cc, "cx": cx, "cy": cy,
         "pc": [p["c"] for p in papers], "py": [p["y"] for p in papers],
-        "pk": [KINDS.index(p["k"]) for p in papers],
+        "pk": [KINDS.index(WORKS.get(p["k"], p["k"])) for p in papers],
         "pp": [p.get("tp", -1) for p in papers],
         "pt": "\n".join(" ".join(p["t"].split()) for p in papers),
         "pa": ";".join(",".join(str(a) for a in p["a"]) for p in papers),

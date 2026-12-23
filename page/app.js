@@ -5,7 +5,7 @@
 const $ = s => document.querySelector(s), H_ = new URLSearchParams(location.hash.slice(1));
 let store; try { store = await STORE.open(H_.has("budget") ? +H_.get("budget") : undefined); } catch (e) { $("#panel form").innerHTML = "<h1>ATLAS science</h1><p>The map did not load. Check the internet connection and open the page again.</p>"; return; }
 let D = store.meta, NAMES = [], TITLES = [], NP = 0, NK = 0, NC = 0;           // the loaded part of the atlas, see setData()
-const COL = ["#7ea2ff", "#c98cf0", "#4fd1a8", "#ff9a62", "#f2c14e", "#5cc8e0", "#f472b6", "#a3e635", "#e879f9", "#d6a77a", "#f87171"], GREY = "#8c98aa";
+const COL = ["#7ea2ff", "#c98cf0", "#4fd1a8", "#ff9a62", "#f2c14e", "#5cc8e0", "#f472b6", "#a3e635", "#e879f9", "#d6a77a", "#f87171", "#4ade5c"], GREY = "#8c98aa";
 const GOLD = "#ffd166", STEP = ["#ffffff", "#ffd166", "#ff9a62", "#f472b6", "#c98cf0", "#7ea2ff", "#5cc8e0", "#4fd1a8", "#a3e635"];
 const nf = n => n.toLocaleString("en-US");
 /* pl(5, "work|works") -> "5 works" */
