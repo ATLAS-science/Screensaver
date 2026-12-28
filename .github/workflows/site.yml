@@ -13,8 +13,7 @@ jobs:
     environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: { repository: ZeboZebo702/Atlas_Science, path: atlas, sparse-checkout: docs }
+      - run: python3 tools/get_atlas.py atlas
       - run: pip install segno && bash tools/build_site.sh atlas site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

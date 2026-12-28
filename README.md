@@ -44,5 +44,5 @@ The site is built again every morning from the newest joint atlas, so new confer
 
 - `page/`: the page. `store.js` brings the data, `app.js` shows the scenes, `sound.js` makes the sound.
 - `web/`: only for the cloud version: work without internet.
-- `tools/build_data.py`: makes the data from the joint atlas; `tools/build_site.sh`: puts the site together.
+- `tools/get_atlas.py`: copies the joint atlas from its site; `tools/build_data.py`: makes the data from the joint atlas; `tools/build_site.sh`: puts the site together.
 - `.github/workflows/site.yml`: builds and publishes the site.
