@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the cloud version together. Usage: build_site.sh <Atlas_Science folder> <output folder>
+# Puts the cloud version together. Usage: build_site.sh <folder of get_atlas.py> <output folder>
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); atlas=$1; out=$2
 mkdir -p "$out"; cp "$here"/page/* "$here"/web/* "$out/"

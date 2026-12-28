@@ -27,6 +27,31 @@ def rows(d, what, fields):
         yield i, {f: x for f, x in zip(d[fields], v) if x is not None} if fields in d else v[0]
 
 
+def columns(cols, n):
+    """The records of a part written column after column (since the end of December 2026): a column is a list, or one
+    value when all are the same."""
+    return [{f: x for f, v in cols.items() if (x := v[j] if isinstance(v, list) else v) is not None} for j in range(n)]
+
+
+def part(d):
+    """The people and the papers of a part as (number, record), whatever form the atlas has written them in."""
+    if d.get("v") != 2:
+        return list(rows(d, "people", "pf")), list(rows(d, "papers", "kf"))
+    ids, ks = list(itertools.accumulate(d["i"])), list(itertools.accumulate(d["j"]))
+    people, papers = columns(d["P"], len(ids)), columns(d["K"], len(ks))
+    for p in people:
+        cp = p.get("cp", [])
+        p["cp"] = [cp[n:n + 3] for n in range(0, len(cp), 3)]
+    for q in papers:
+        q["a"], q["t"] = [ids[a] for a in q.get("a", [])], q.get("t", "")
+    return list(zip(ids, people)), list(zip(ks, papers))
+
+
+def plain_id(name):
+    """The id most people have; the atlas writes only the other ones."""
+    return "person:" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
 def qr(url):
     """The QR code of an address as rows of 0 and 1."""
     return "/".join("".join("1" if m else "0" for m in row) for row in segno.make(url, error="m").matrix) if url else ""
@@ -36,14 +61,19 @@ def read(root):
     """The joint atlas as one table; the second result is the id of every person."""
     docs = os.path.join(root, "docs")
     A = load(os.path.join(docs, "atlas.js"), "{", "}")
-    names = load(os.path.join(docs, A["split"]["names"].split("?")[0]), "[", "]")
+    file = os.path.join(docs, A["split"]["names"].split("?")[0])
+    try:
+        d = load(file, "{", "}")
+        names = [[f"person:{i}" if i else plain_id(n), n, al or []] for i, n, al in zip(d["id"], d["name"], d["al"])]
+    except (ValueError, KeyError):              # the form before the end of December 2026: a list of rows
+        names = load(file, "[", "]")
     np_, nk = A["split"]["np"], A["split"]["nk"]
     papers, home, copies = [None] * nk, {}, {}
-    for part in A["split"]["parts"].values():
-        d = load(os.path.join(docs, part["js"].split("?")[0]), "{", "}")
-        for k, p in rows(d, "papers", "kf"):
+    for entry in A["split"]["parts"].values():
+        some, works = part(load(os.path.join(docs, entry["js"].split("?")[0]), "{", "}"))
+        for k, p in works:
             papers[k] = p
-        for i, p in rows(d, "people", "pf"):
+        for i, p in some:
             home[i] = (p["h"], p["x"], p["y"])
             copies.setdefault(i, {}).update({c: (x, y) for c, x, y in p.get("cp", [])})
     assert len(home) == np_ == len(names), (len(home), np_, len(names))
